@@ -58,18 +58,48 @@ docker run -p 5000:5000 budgetelier:1.2
 
 The container seeds the demo database on startup (`start.sh`), then serves the app with gunicorn on port 5000.
 
-**Deploying to Kubernetes (Helm)**
+**Deploying to Azure Kubernetes Service (Terraform + Helm)**
 
-The Helm chart in `deploy/helm/budgetelier/` deploys the app with a PersistentVolumeClaim for the SQLite database and an NGINX Ingress at `budgetelier.local`. Tested on Minikube.
+Deployment is split into two layers: Terraform in `deploy/terraform/cluster/` provisions the infrastructure (a resource group and a single-node AKS cluster in Sweden Central), and the Helm chart in `deploy/helm/budgetelier/` deploys the app onto it. CI publishes the image to `ghcr.io/georgerankin/budgetelier`, so the cluster pulls it straight from GitHub's container registry.
+
+Requires the Azure CLI, Terraform, Helm and kubectl.
+
+1. Provision the cluster:
 
 ```bash
-minikube addons enable ingress
-docker build -t budgetelier:1.2 .
-minikube image load budgetelier:1.2
-helm install budgetelier deploy/helm/budgetelier
-helm test budgetelier
+az login
+export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+cd deploy/terraform/cluster
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan
 ```
 
-To open it in a browser, add `127.0.0.1 budgetelier.local` to your hosts file, run `minikube tunnel` in a separate terminal, and visit http://budgetelier.local.
+2. Point kubectl at the new cluster:
 
-The database lives at the path set by the `DB_PATH` environment variable (`/data/budgetelier.db` in the chart), on a volume that survives pod restarts. Seeding is skipped if the demo user already exists, so restarts don't duplicate data. Image tag, replica count, ingress host and probes are configurable in `values.yaml`.
+```bash
+az aks get-credentials --resource-group budgetelier-rg --name budgetelier-aks
+kubectl get nodes
+```
+
+3. Install the app and check it responds:
+
+```bash
+helm install budgetelier deploy/helm/budgetelier
+helm test budgetelier
+kubectl get service budgetelier --watch
+```
+
+The Service is of type `LoadBalancer`, so Azure assigns it a public IP. Once `EXTERNAL-IP` changes from `<pending>` to an address, open `http://<EXTERNAL-IP>` and log in with the demo account.
+
+4. Tear it down when you're finished. AKS nodes are billed for every hour they run, so don't leave the cluster up:
+
+```bash
+helm uninstall budgetelier
+cd deploy/terraform/cluster
+terraform destroy
+```
+
+The database lives at the path set by the `DB_PATH` environment variable (`/data/budgetelier.db` in the chart), on an Azure Disk created through a PersistentVolumeClaim, so it survives pod restarts. Seeding is skipped if the demo user already exists, so restarts don't duplicate data. Image tag, replica count, service type and probes are configurable in `values.yaml`.
+
+Terraform state is kept locally and is gitignored. For AKS it contains the cluster's admin credentials, so it must never be committed.

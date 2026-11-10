@@ -3,6 +3,7 @@ kind: Service
 metadata:
   name: {{ include "budgetelier.fullname" . }}
 spec:
+  type: {{ .Values.service.type }}
   selector:
     app: budgetelier
   ports:
