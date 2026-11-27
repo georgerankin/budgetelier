@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS "bank_accounts" (
     user_id INTEGER NOT NULL,
     account_name TEXT NOT NULL,
     account_type TEXT,
+    iban TEXT CHECK(iban IS NULL OR trim(iban) <> ''),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -75,6 +76,16 @@ CREATE TABLE IF NOT EXISTS "budget" (
     UNIQUE (category_id, year, month),
     FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT
 );
+
+CREATE TABLE IF NOT EXISTS "keywords" (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id INTEGER NOT NULL,
+     keyword TEXT NOT NULL COLLATE NOCASE CHECK(trim(keyword) <> ''),
+     category_id INTEGER NOT NULL,
+     UNIQUE (user_id, keyword),
+     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+     FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+);
 """
 
 
@@ -101,14 +112,14 @@ def seed():
 
     # --- Bank accounts (card_id in transactions refers to these) ---
     accounts = [
-        ("Demo Checking", "checking"),
-        ("Demo Savings", "savings"),
+        ("Demo Checking", "checking", "DE00000000000000000001"),
+        ("Demo Savings", "savings", "DE00000000000000000002"),
     ]
     account_ids = {}
-    for name, acc_type in accounts:
+    for name, acc_type, iban in accounts:
         cur.execute(
-            "INSERT INTO bank_accounts (user_id, account_name, account_type) VALUES (?, ?, ?)",
-            (user_id, name, acc_type),
+            "INSERT INTO bank_accounts (user_id, account_name, account_type, iban) VALUES (?, ?, ?, ?)",
+            (user_id, name, acc_type, iban),
         )
         account_ids[name] = cur.lastrowid
 
@@ -134,6 +145,22 @@ def seed():
             (ctype, name, description),
         )
         category_ids[name] = cur.lastrowid
+
+    # --- Keywords (per user; the SIS matches these against payment references) ---
+    keywords = [
+        ("employer", "Salary"),
+        ("landlord", "Rent"),
+        ("rewe", "Groceries"),
+        ("lidl", "Groceries"),
+        ("restaurant", "Dining Out")
+    ]
+
+    for keyword, category_name in keywords:
+        cur.execute(
+            "INSERT INTO keywords (user_id, keyword, category_id) VALUES (?, ?, ?)",
+            (user_id, keyword, category_ids[category_name]),
+        )
+
 
     # --- Transactions (fictional, spread over the last ~6 weeks) ---
     # transaction_type values must match the schema CHECK constraint:
